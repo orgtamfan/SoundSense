@@ -22,7 +22,7 @@ frontend.
 ## Quick start
 
 ```bash
-git clone <your-repo-url> SoundSense
+git clone https://github.com/orgtamfan/SoundSense.git SoundSense
 cd SoundSense
 python -m venv .venv && source .venv/bin/activate   # or your preferred env manager
 pip install -r requirements.txt
