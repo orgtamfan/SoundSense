@@ -1,0 +1,64 @@
+seed: 42
+
+data:
+  dataset_root: "data/raw/ESC-50"
+  audio_dir: "data/raw/ESC-50/audio"
+  meta_csv: "data/raw/ESC-50/meta/esc50.csv"
+  processed_dir: "data/processed"
+  sample_rate: 32000
+  clip_seconds: 5.0
+  window_seconds: 5.0
+  stride_seconds: 2.5
+  num_classes: 50
+
+features:
+  n_mels: 64
+  n_fft: 1024
+  hop_length: 320
+  f_min: 50
+  f_max: 14000
+
+model:
+  name: "panns_cnn14"
+  embedding_dim: 2048
+  pretrained_checkpoint: "models/pretrained/Cnn14_mAP=0.431.pth"
+  pretrained_url: "https://zenodo.org/record/3987831/files/Cnn14_mAP%3D0.431.pth"
+  freeze_backbone_stage1: true
+  dropout: 0.5
+
+augmentation:
+  enabled: true
+  time_shift_max_frac: 0.2
+  gain_db_range: [-6, 6]
+  background_noise_prob: 0.3
+  background_noise_snr_db_range: [5, 20]
+  time_mask_param: 24
+  freq_mask_param: 8
+  num_time_masks: 2
+  num_freq_masks: 2
+  mixup_alpha: 0.0
+
+training:
+  batch_size: 16
+  optimizer: "adamw"
+  stage1:
+    learning_rate: 0.001
+    max_epochs: 20
+    early_stopping_patience: 6
+  stage2:
+    learning_rate: 0.00005
+    max_epochs: 20
+    early_stopping_patience: 6
+    unfreeze_from_block: 4  # unfreeze conv blocks >= this index; null/0 = unfreeze all
+  num_workers: 2
+  device: "auto"
+
+evaluation:
+  folds: [1, 2, 3, 4, 5]
+  checkpoint_dir: "models/panns"
+  metrics_out: "reports/metrics/panns_eval.json"
+
+mlflow:
+  enabled: true
+  experiment_name: "soundsense_panns"
+  tracking_uri: "mlruns"

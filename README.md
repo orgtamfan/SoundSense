@@ -1,0 +1,229 @@
+# SoundSense
+
+Environmental sound classification from the [ESC-50](https://github.com/karolpiczak/ESC-50)
+dataset (50 categories), comparing a custom CNN against a PANNs CNN14
+transfer-learning model, served through a FastAPI backend and a Streamlit
+frontend.
+
+## Contents
+
+- [Quick start](#quick-start)
+- [Project structure](#project-structure)
+- [Milestone 0: environment setup](#milestone-0-environment-setup)
+- [Milestone 1: dataset](#milestone-1-dataset)
+- [Milestone 2 & 3: training both models](#milestone-2--3-training-both-models)
+- [Selecting the deployment model](#selecting-the-deployment-model)
+- [Milestone 4: running the app](#milestone-4-running-the-app)
+- [Docker deployment](#docker-deployment)
+- [Testing](#testing)
+- [API reference](#api-reference)
+- [Attribution & license](#attribution--license)
+
+## Quick start
+
+```bash
+git clone <your-repo-url> SoundSense
+cd SoundSense
+python -m venv .venv && source .venv/bin/activate   # or your preferred env manager
+pip install -r requirements.txt
+
+python scripts/download_esc50.py                    # ~600 MB download
+python -m src.training.train --config configs/cnn.yaml --model cnn
+python -m src.training.train --config configs/panns.yaml --model panns --stage 1
+python -m src.training.train --config configs/panns.yaml --model panns --stage 2 \
+    --init-from models/panns/fold1_stage1.pt
+
+python scripts/select_deployment_model.py \
+    --cnn-metrics reports/metrics/cnn_eval.json \
+    --panns-metrics reports/metrics/panns_eval.json \
+    --cnn-checkpoint models/cnn/final_full_data.pt \
+    --panns-checkpoint models/panns/final_full_data_stage2.pt
+
+uvicorn api.main:app --reload &
+streamlit run app/streamlit_app.py
+```
+
+## Project structure
+
+See `configs/`, `src/`, `api/`, `app/`, `tests/` — layout matches the PRD's
+repository structure (section 12). Raw data and model checkpoints are
+intentionally git-ignored (see `data/README.md`, `models/README.md`).
+
+## Milestone 0: environment setup
+
+Requirements: Python 3.11, an NVIDIA GPU + driver for training (CPU works
+but is much slower), and the usual audio system libraries.
+
+```bash
+pip install -r requirements.txt
+
+# Install a CUDA-matched PyTorch build if the generic one above doesn't
+# pick up your GPU — use the official selector:
+# https://pytorch.org/get-started/locally/
+
+python -c "import torch; print(torch.__version__, torch.cuda.is_available(), torch.cuda.get_device_name(0) if torch.cuda.is_available() else 'no GPU')"
+```
+
+Acceptance check: `torch.cuda.is_available()` should return `True` on a
+CUDA machine before you start training — training will silently fall back
+to CPU otherwise (slow for PANNs in particular).
+
+## Milestone 1: dataset
+
+```bash
+python scripts/download_esc50.py
+```
+
+This downloads and unzips the official repo into
+`data/raw/ESC-50/{audio,meta}` and removes the intermediate zip so the
+raw audio isn't duplicated on disk. Everything under `data/raw/` is
+git-ignored.
+
+Every training run calls `src.data.dataset.validate_esc50()` first, which
+checks: 2000 total clips, 50 balanced classes (40 each), all 5 official
+folds present, a clean 1:1 label↔category mapping, no missing/corrupted
+files, and no duplicate filenames that could leak across folds. It raises
+immediately with a specific error list if anything is off — see
+`tests/test_preprocessing.py` style checks for the underlying logic, or run:
+
+```bash
+python -c "
+from src.data.dataset import load_esc50_metadata, validate_esc50
+df = load_esc50_metadata('data/raw/ESC-50/meta/esc50.csv')
+validate_esc50('data/raw/ESC-50/audio', df)
+print('ESC-50 OK')
+"
+```
+
+Explore the data interactively in `notebooks/01_data_exploration.ipynb`
+and `notebooks/02_audio_preprocessing.ipynb` (create these from the
+preprocessing/dataset modules — they're intentionally left as empty
+starting points in `notebooks/` for you to fill in with your own EDA).
+
+## Milestone 2 & 3: training both models
+
+Both models share the same 5-fold cross-validation protocol
+(`src/data/dataset.py:iter_cv_folds`): each of the 5 folds is held out for
+testing exactly once, with the next fold used for validation and the
+remaining 3 for training — so results are never influenced by the test
+partition.
+
+```bash
+# Custom CNN — all 5 folds, writes reports/metrics/cnn_eval.json
+python -m src.training.train --config configs/cnn.yaml --model cnn
+
+# PANNs — stage 1: frozen backbone, train the new head
+python -m src.training.train --config configs/panns.yaml --model panns --stage 1
+
+# PANNs — stage 2: unfreeze + fine-tune at a lower LR, continuing from stage 1
+python -m src.training.train --config configs/panns.yaml --model panns --stage 2 \
+    --init-from models/panns/fold1_stage1.pt
+```
+
+Before stage 1, download the official pretrained CNN14 checkpoint:
+
+```bash
+mkdir -p models/pretrained
+curl -L -o models/pretrained/Cnn14_mAP=0.431.pth \
+    "https://zenodo.org/record/3987831/files/Cnn14_mAP%3D0.431.pth"
+```
+
+`PANNsTransferModel.load_pretrained_backbone()` loads it with `strict=False`
+and reports exactly which tensors matched, were skipped, or are missing —
+check that report before trusting a fine-tuning run, since checkpoint key
+names can drift between PANNs releases.
+
+Each run prints and saves mean ± std across the 5 folds for accuracy,
+precision, recall, macro-F1, weighted-F1 and top-3 accuracy
+(`src/evaluation/evaluate.py`), plus per-fold confusion matrices and
+per-class reports, to `reports/metrics/{cnn,panns}_eval.json`. MLflow logs
+(params, per-epoch metrics, checkpoints) go to `mlruns/` — run `mlflow ui`
+to browse them.
+
+Once cross-validation is finalized, retrain the winning architecture on
+all available data for the actual deployed checkpoint (the CV numbers
+above remain the reported benchmark, per PRD 5.4):
+
+```bash
+python scripts/train_final.py --config configs/cnn.yaml --model cnn \
+    --epochs 30 --out models/cnn/final_full_data.pt
+```
+
+## Selecting the deployment model
+
+```bash
+python scripts/select_deployment_model.py \
+    --cnn-metrics reports/metrics/cnn_eval.json \
+    --panns-metrics reports/metrics/panns_eval.json \
+    --cnn-checkpoint models/cnn/final_full_data.pt \
+    --panns-checkpoint models/panns/final_full_data_stage2.pt
+```
+
+This compares mean macro-F1 across the two models' CV runs, copies the
+winner's full-data checkpoint to `models/deployment/model.pt`, and tells
+you which `SOUNDSENSE_MODEL_TYPE` to set.
+
+## Milestone 4: running the app
+
+```bash
+export SOUNDSENSE_MODEL_TYPE=cnn            # or panns, matching the deployed checkpoint
+export SOUNDSENSE_MODEL_CHECKPOINT=models/deployment/model.pt
+
+uvicorn api.main:app --reload --port 8000
+# in another terminal:
+streamlit run app/streamlit_app.py
+```
+
+Open http://localhost:8501. The frontend only talks to the API over HTTP —
+no inference logic is duplicated client-side (PRD 7.1).
+
+## Docker deployment
+
+```bash
+cp .env.example .env     # adjust SOUNDSENSE_MODEL_TYPE / checkpoint path if needed
+docker compose up --build
+```
+
+- Backend: http://localhost:8000 (docs at `/docs`)
+- Frontend: http://localhost:8501
+
+CPU inference is the default container configuration (simplest to run
+anywhere). Optional GPU inference is possible via Docker Desktop's WSL2
+backend — see the commented block in `docker-compose.yml` and
+[Docker's GPU docs](https://docs.docker.com/desktop/features/gpu/).
+
+## Testing
+
+```bash
+pytest tests/ -v
+```
+
+Covers: preprocessing edge cases (stereo, resampling, short/long/corrupted
+clips, unsupported formats), both models' output shapes and PANNs
+freeze/unfreeze behavior, the inference predictor (including long-clip
+window aggregation), and the API's `/health`, `/predict`, `/model/info`,
+`/classes` endpoints including error paths (unsupported format, too-short
+audio, corrupted file, model not loaded).
+
+## API reference
+
+| Endpoint | Method | Purpose |
+|---|---|---|
+| `/health` | GET | Backend + model status |
+| `/predict` | POST | Multipart audio file → top-3 predictions |
+| `/model/info` | GET | Deployed model name/version/classes/sample rate |
+| `/classes` | GET | All 50 supported category names |
+
+Full interactive docs are auto-generated by FastAPI at `/docs` once the
+backend is running. `/predict` confidence scores are softmax outputs,
+reported as model confidence — not calibrated probabilities (no
+calibration step such as temperature scaling has been implemented).
+
+## Attribution & license
+
+- **ESC-50** dataset: K. J. Piczak, "ESC: Dataset for Environmental Sound
+  Classification", ACM MM 2015 — licensed **CC BY-NC**. Non-commercial use
+  only; keep this attribution if you redistribute results.
+- **PANNs**: Q. Kong et al., "PANNs: Large-Scale Pretrained Audio Neural
+  Networks for Audio Pattern Recognition" — pretrained CNN14 weights from
+  the [official release](https://zenodo.org/record/3987831).

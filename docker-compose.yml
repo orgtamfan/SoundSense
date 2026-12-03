@@ -1,0 +1,47 @@
+services:
+  backend:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: soundsense-backend
+    container_name: soundsense-backend
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./models:/app/models:ro
+    environment:
+      - SOUNDSENSE_MODEL_TYPE=${SOUNDSENSE_MODEL_TYPE:-cnn}
+      - SOUNDSENSE_MODEL_CHECKPOINT=${SOUNDSENSE_MODEL_CHECKPOINT:-models/deployment/model.pt}
+      - SOUNDSENSE_DEVICE=${SOUNDSENSE_DEVICE:-cpu}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  frontend:
+    build:
+      context: .
+      dockerfile: Dockerfile.frontend
+    image: soundsense-frontend
+    container_name: soundsense-frontend
+    ports:
+      - "8501:8501"
+    volumes:
+      - ./reports:/app/reports:ro
+    environment:
+      - SOUNDSENSE_API_URL=http://backend:8000
+    depends_on:
+      backend:
+        condition: service_healthy
+
+# GPU inference (optional, PRD 11.2): uncomment and ensure Docker Desktop's
+# WSL2 backend + NVIDIA drivers are set up, then set SOUNDSENSE_DEVICE=cuda.
+#   backend:
+#     deploy:
+#       resources:
+#         reservations:
+#           devices:
+#             - driver: nvidia
+#               count: 1
+#               capabilities: [gpu]
