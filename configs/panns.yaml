@@ -61,4 +61,4 @@ evaluation:
 mlflow:
   enabled: true
   experiment_name: "soundsense_panns"
-  tracking_uri: "mlruns"
+  tracking_uri: "sqlite:///mlflow.db"

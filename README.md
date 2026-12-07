@@ -136,8 +136,10 @@ names can drift between PANNs releases.
 Each run prints and saves mean ± std across the 5 folds for accuracy,
 precision, recall, macro-F1, weighted-F1 and top-3 accuracy
 (`src/evaluation/evaluate.py`), plus per-fold confusion matrices and
-per-class reports, to `reports/metrics/{cnn,panns}_eval.json`. MLflow logs
-(params, per-epoch metrics, checkpoints) go to `mlruns/` — run `mlflow ui`
+per-class reports, to `reports/metrics/{cnn,panns}_eval.json`. MLflow stores
+parameters and metrics in the local SQLite database `mlflow.db`, with
+checkpoint artifacts under `mlruns/`. Run
+`mlflow ui --backend-store-uri sqlite:///mlflow.db` from the repository root
 to browse them.
 
 Once cross-validation is finalized, retrain the winning architecture on
