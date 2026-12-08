@@ -153,6 +153,12 @@ def main():
         if args.model == "panns":
             stage_cfg = cfg["training"][f"stage{args.stage}"]
             if args.stage == 1:
+                report = model.load_pretrained_backbone(
+                    cfg["model"]["pretrained_checkpoint"]
+                )
+                print(f"Pretrained tensors matched: {report['matched']}")
+                if report["matched"] == 0:
+                    raise RuntimeError("No pretrained PANNs weights were loaded.")
                 model.freeze_backbone()
             else:
                 if args.init_from:
