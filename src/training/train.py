@@ -260,8 +260,11 @@ def main():
     out = {"per_fold": fold_metrics, "aggregate": agg, "idx_to_category": idx_to_category}
     out_path = cfg["evaluation"]["metrics_out"]
     save_metrics(out_path, out)
-    print(f"\n=== 5-fold CV results ({args.model}) ===")
+    print(f"\n=== CV results ({args.model}, {agg['num_folds']} fold"
+          f"{'s' if agg['num_folds'] != 1 else ''}) ===")
     for k, v in agg.items():
+        if k == "num_folds":
+            continue
         print(f"{k}: mean={v['mean']:.4f} std={v['std']:.4f}")
     print(f"Saved to {out_path}")
 
