@@ -160,9 +160,14 @@ def main():
 
         batch_size = cfg["training"]["batch_size"]
         num_workers = cfg["training"]["num_workers"]
-        train_loader = DataLoader(train_ds, batch_size=batch_size, shuffle=True, num_workers=num_workers)
-        val_loader = DataLoader(val_ds, batch_size=batch_size, shuffle=False, num_workers=num_workers)
-        test_loader = DataLoader(test_ds, batch_size=batch_size, shuffle=False, num_workers=num_workers)
+        loader_options = {
+            "batch_size": batch_size,
+            "num_workers": num_workers,
+            "persistent_workers": num_workers > 0,
+        }
+        train_loader = DataLoader(train_ds, shuffle=True, **loader_options)
+        val_loader = DataLoader(val_ds, shuffle=False, **loader_options)
+        test_loader = DataLoader(test_ds, shuffle=False, **loader_options)
 
         model = build_model(args.model, cfg, num_classes=len(label_to_idx))
 
