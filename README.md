@@ -177,9 +177,10 @@ to set.
 
 | Model | Accuracy (mean ± std) | Macro-F1 (mean ± std) | Weighted-F1 (mean ± std) | Top-3 accuracy |
 |---|---:|---:|---:|---:|
-| Custom CNN | TBD | TBD | TBD | TBD |
-| PANNs CNN14 | TBD | TBD | TBD | TBD |
+| Custom CNN | 0.5895 ± 0.0582 | 0.5635 ± 0.0608 | 0.5635 ± 0.0608 | 0.8195 ± 0.0441 |
+| PANNs CNN14 | 0.2835 ± 0.0331 | 0.2566 ± 0.0290 | 0.2566 ± 0.0290 | 0.5005 ± 0.0371 |
 
+> Selected deployment model: **Custom CNN** (`SOUNDSENSE_MODEL_TYPE=cnn`).
 > Note: ESC-50 contains 2,000 5-second clips across 50 classes; real-world microphone recordings may differ in background noise and acoustic conditions.
 
 ## Running the app
