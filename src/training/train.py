@@ -85,6 +85,17 @@ def build_model(model_name: str, cfg: dict, num_classes: int):
     raise ValueError(f"Unknown model: {model_name}")
 
 
+def load_compatible_state(model: torch.nn.Module, state_dict: dict) -> tuple[int, int]:
+    own_state = model.state_dict()
+    compatible = {
+        key: value
+        for key, value in state_dict.items()
+        if key in own_state and own_state[key].shape == value.shape
+    }
+    model.load_state_dict(compatible, strict=False)
+    return len(compatible), len(state_dict)
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--config", required=True)
@@ -175,7 +186,18 @@ def main():
                     )
                 print(f"Initializing Stage 2 fold {test_fold} from: {init_ckpt_path}")
                 ckpt = torch.load(init_ckpt_path, map_location="cpu", weights_only=False)
-                model.load_state_dict(ckpt["state_dict"])
+                report = model.load_pretrained_backbone(
+                    cfg["model"]["pretrained_checkpoint"]
+                )
+                print(
+                    f"Base pretrained tensors matched: {report['matched']} "
+                    f"(missing={len(report['missing'])}, unexpected={len(report['unexpected'])})"
+                )
+                compatible, total = load_compatible_state(model, ckpt["state_dict"])
+                print(
+                    f"Stage 1 compatible tensors loaded: {compatible}/{total}; "
+                    "shape-incompatible tensors retain official pretrained values"
+                )
                 model.unfreeze_backbone(stage_cfg.get("unfreeze_from_block"))
             lr = stage_cfg["learning_rate"]
             max_epochs = stage_cfg["max_epochs"]
