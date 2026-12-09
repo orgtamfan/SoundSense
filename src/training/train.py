@@ -114,6 +114,11 @@ def main():
         mlflow.set_experiment(cfg["mlflow"]["experiment_name"])
 
     folds_to_run = args.folds or cfg["evaluation"]["folds"]
+    if args.model == "panns" and args.stage == 2 and args.init_from and len(folds_to_run) > 1:
+        raise ValueError(
+            "--init-from cannot be reused across multiple CV folds (data leakage). "
+            "Omit --init-from to auto-load fold{N}_stage1.pt per fold, or pass --folds <N> for a single fold."
+        )
     fold_metrics = []
     ckpt_dir = cfg["evaluation"]["checkpoint_dir"]
 
@@ -156,14 +161,21 @@ def main():
                 report = model.load_pretrained_backbone(
                     cfg["model"]["pretrained_checkpoint"]
                 )
-                print(f"Pretrained tensors matched: {report['matched']}")
-                if report["matched"] == 0:
-                    raise RuntimeError("No pretrained PANNs weights were loaded.")
+                print(
+                    f"Pretrained tensors matched: {report['matched']} "
+                    f"(missing={len(report['missing'])}, unexpected={len(report['unexpected'])})"
+                )
                 model.freeze_backbone()
             else:
-                if args.init_from:
-                    ckpt = torch.load(args.init_from, map_location="cpu")
-                    model.load_state_dict(ckpt["state_dict"])
+                init_ckpt_path = args.init_from or os.path.join(ckpt_dir, f"fold{test_fold}_stage1.pt")
+                if not os.path.exists(init_ckpt_path):
+                    raise FileNotFoundError(
+                        f"Stage 2 fold {test_fold} requires Stage 1 checkpoint at '{init_ckpt_path}'. "
+                        "Run Stage 1 for this fold first."
+                    )
+                print(f"Initializing Stage 2 fold {test_fold} from: {init_ckpt_path}")
+                ckpt = torch.load(init_ckpt_path, map_location="cpu", weights_only=False)
+                model.load_state_dict(ckpt["state_dict"])
                 model.unfreeze_backbone(stage_cfg.get("unfreeze_from_block"))
             lr = stage_cfg["learning_rate"]
             max_epochs = stage_cfg["max_epochs"]

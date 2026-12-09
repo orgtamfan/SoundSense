@@ -15,9 +15,10 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, File, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
-from src.data.preprocessing import AudioValidationError
+from src.data.preprocessing import MAX_FILE_SIZE_BYTES, AudioValidationError
 from src.inference.predictor import SoundPredictor
 
 logging.basicConfig(level=logging.INFO)
@@ -51,10 +52,13 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(title="SoundSense API", version=MODEL_VERSION, lifespan=lifespan)
 
+_cors_raw = os.environ.get("SOUNDSENSE_CORS_ORIGINS", "http://localhost:8501,http://127.0.0.1:8501")
+_cors_origins = [o.strip() for o in _cors_raw.split(",") if o.strip()]
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
-    allow_methods=["*"],
+    allow_origins=_cors_origins,
+    allow_methods=["GET", "POST"],
     allow_headers=["*"],
 )
 
@@ -70,12 +74,14 @@ class PredictResponse(BaseModel):
 
 @app.get("/health")
 def health():
-    return {
-        "status": "healthy" if predictor is not None else "degraded",
+    payload = {
+        "status": "healthy" if predictor is not None else "unhealthy",
         "model_loaded": predictor is not None,
         "device": predictor.model_info()["device"] if predictor else None,
         "error": model_load_error if predictor is None else None,
     }
+    status_code = 200 if predictor is not None else 503
+    return JSONResponse(status_code=status_code, content=payload)
 
 
 def _require_model():
@@ -86,11 +92,34 @@ def _require_model():
         )
 
 
+async def _read_upload_bounded(file: UploadFile, max_bytes: int = MAX_FILE_SIZE_BYTES) -> bytes:
+    chunks: list[bytes] = []
+    total = 0
+    chunk_size = 1024 * 1024  # 1 MB
+    try:
+        while True:
+            chunk = await file.read(chunk_size)
+            if not chunk:
+                break
+            total += len(chunk)
+            if total > max_bytes:
+                raise HTTPException(
+                    status_code=413,
+                    detail=f"File exceeds maximum allowed size of {max_bytes // (1024 * 1024)} MB.",
+                )
+            chunks.append(chunk)
+    finally:
+        await file.close()
+    return b"".join(chunks)
+
+
 @app.post("/predict", response_model=PredictResponse)
-async def predict(file: UploadFile = File(...), model_id: str | None = None):
+async def predict(file: UploadFile = File(...)):
     _require_model()
     try:
-        file_bytes = await file.read()
+        file_bytes = await _read_upload_bounded(file)
+    except HTTPException:
+        raise
     except Exception as exc:
         raise HTTPException(status_code=400, detail=f"Could not read upload: {exc}")
 

@@ -115,9 +115,17 @@ def test_health_when_model_missing(tmp_path):
 
     with TestClient(main_module.app) as client:
         resp = client.get("/health")
-        assert resp.status_code == 200
+        assert resp.status_code == 503
         body = resp.json()
+        assert body["status"] == "unhealthy"
         assert body["model_loaded"] is False
 
         predict_resp = client.get("/model/info")
         assert predict_resp.status_code == 503
+
+
+def test_predict_rejects_oversized_upload(tmp_path):
+    with get_client(tmp_path) as client:
+        oversized = b"0" * (10 * 1024 * 1024 + 1)
+        resp = client.post("/predict", files={"file": ("big.wav", oversized, "audio/wav")})
+        assert resp.status_code == 413

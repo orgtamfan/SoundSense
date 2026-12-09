@@ -4,7 +4,6 @@ services:
       context: .
       dockerfile: Dockerfile
     image: soundsense-backend
-    container_name: soundsense-backend
     ports:
       - "8000:8000"
     volumes:
@@ -13,6 +12,7 @@ services:
       - SOUNDSENSE_MODEL_TYPE=${SOUNDSENSE_MODEL_TYPE:-cnn}
       - SOUNDSENSE_MODEL_CHECKPOINT=${SOUNDSENSE_MODEL_CHECKPOINT:-models/deployment/model.pt}
       - SOUNDSENSE_DEVICE=${SOUNDSENSE_DEVICE:-cpu}
+      - SOUNDSENSE_CORS_ORIGINS=${SOUNDSENSE_CORS_ORIGINS:-http://localhost:8501,http://127.0.0.1:8501}
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
       interval: 10s
@@ -24,7 +24,6 @@ services:
       context: .
       dockerfile: Dockerfile.frontend
     image: soundsense-frontend
-    container_name: soundsense-frontend
     ports:
       - "8501:8501"
     volumes:

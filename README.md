@@ -30,8 +30,7 @@ pip install -r requirements.txt
 python scripts/download_esc50.py                    # ~600 MB download
 python -m src.training.train --config configs/cnn.yaml --model cnn
 python -m src.training.train --config configs/panns.yaml --model panns --stage 1
-python -m src.training.train --config configs/panns.yaml --model panns --stage 2 \
-    --init-from models/panns/fold1_stage1.pt
+python -m src.training.train --config configs/panns.yaml --model panns --stage 2
 
 python scripts/select_deployment_model.py \
     --cnn-metrics reports/metrics/cnn_eval.json \
@@ -59,7 +58,17 @@ Raw data and model checkpoints are git-ignored (see `data/README.md`, `models/RE
 Requirements: Python 3.11, an NVIDIA GPU + driver for training (CPU works
 but is much slower), and the usual audio system libraries.
 
+```powershell
+# Windows (PowerShell)
+py -3.11 -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install --upgrade pip
+pip install -r requirements.txt
+```
+
 ```bash
+# Linux / macOS
+python -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
 
 # Install a CUDA-matched PyTorch build if the generic one above doesn't
@@ -115,9 +124,8 @@ python -m src.training.train --config configs/cnn.yaml --model cnn
 # PANNs — stage 1: frozen backbone, train the new head
 python -m src.training.train --config configs/panns.yaml --model panns --stage 1
 
-# PANNs — stage 2: unfreeze + fine-tune at a lower LR, continuing from stage 1
-python -m src.training.train --config configs/panns.yaml --model panns --stage 2 \
-    --init-from models/panns/fold1_stage1.pt
+# PANNs — stage 2: unfreeze + fine-tune at a lower LR, loading fold{N}_stage1.pt per fold
+python -m src.training.train --config configs/panns.yaml --model panns --stage 2
 ```
 
 Before stage 1, download the official pretrained CNN14 checkpoint:
@@ -128,10 +136,9 @@ curl -L -o models/pretrained/Cnn14_mAP=0.431.pth \
     "https://zenodo.org/record/3987831/files/Cnn14_mAP%3D0.431.pth"
 ```
 
-`PANNsTransferModel.load_pretrained_backbone()` loads it with `strict=False`
-and reports exactly which tensors matched, were skipped, or are missing —
-check that report before trusting a fine-tuning run, since checkpoint key
-names can drift between PANNs releases.
+`PANNsTransferModel.load_pretrained_backbone()` remaps official `conv_block1..6`
+keys, verifies shapes for all required backbone parameters (`bn0`, `blocks`,
+and `fc1`), and raises an error if any required backbone weights are missing.
 
 Each run prints and saves mean ± std across the 5 folds for accuracy,
 precision, recall, macro-F1, weighted-F1 and top-3 accuracy
@@ -142,9 +149,9 @@ checkpoint artifacts under `mlruns/`. Run
 `mlflow ui --backend-store-uri sqlite:///mlflow.db` from the repository root
 to browse them.
 
-Once cross-validation is finalized, retrain the winning architecture on
-all available data for the deployed checkpoint (the CV numbers above
-remain the reported benchmark):
+Once cross-validation is finalized, train the deployment checkpoint on 4 of the
+5 folds (1,600 clips) with 1 fold (400 clips) held out for early stopping
+(the 5-fold CV numbers remain the reported benchmark):
 
 ```bash
 python scripts/train_final.py --config configs/cnn.yaml --model cnn \
@@ -161,9 +168,19 @@ python scripts/select_deployment_model.py \
     --panns-checkpoint models/panns/final_full_data_stage2.pt
 ```
 
-This compares mean macro-F1 across the two models' CV runs, copies the
-winner's full-data checkpoint to `models/deployment/model.pt`, and tells
-you which `SOUNDSENSE_MODEL_TYPE` to set.
+This compares mean macro-F1 across complete 5-fold CV runs, copies the
+winner's checkpoint to `models/deployment/model.pt`, writes
+`models/deployment/metadata.json`, and prints which `SOUNDSENSE_MODEL_TYPE`
+to set.
+
+### Benchmark results (5-fold ESC-50 CV)
+
+| Model | Accuracy (mean ± std) | Macro-F1 (mean ± std) | Weighted-F1 (mean ± std) | Top-3 accuracy |
+|---|---:|---:|---:|---:|
+| Custom CNN | TBD | TBD | TBD | TBD |
+| PANNs CNN14 | TBD | TBD | TBD | TBD |
+
+> Note: ESC-50 contains 2,000 5-second clips across 50 classes; real-world microphone recordings may differ in background noise and acoustic conditions.
 
 ## Running the app
 

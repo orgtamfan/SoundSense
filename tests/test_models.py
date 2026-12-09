@@ -57,3 +57,57 @@ def test_cnn_gradient_flow():
     grad_norms = [p.grad.norm().item() for p in model.parameters() if p.grad is not None]
     assert len(grad_norms) > 0
     assert any(g > 0 for g in grad_norms)
+
+
+def test_panns_frozen_bn_stays_eval_during_train():
+    model = PANNsTransferModel(num_classes=50, sample_rate=32000)
+    model.freeze_backbone()
+    model.train(True)
+
+    assert not model.backbone.bn0.training
+    assert not model.backbone.blocks[0].bn1.training
+    assert model.head.training
+
+    bn0_mean_before = model.backbone.bn0.running_mean.clone()
+    _ = model(torch.randn(2, 5 * 32000))
+    assert torch.equal(model.backbone.bn0.running_mean, bn0_mean_before)
+
+
+def test_panns_load_pretrained_strict_checks(tmp_path):
+    import pytest
+
+    ref = PANNsTransferModel(num_classes=50)
+    # Build a synthetic official-style state_dict (1-indexed conv_block1..6)
+    synthetic = {}
+    for k, v in ref.backbone.state_dict().items():
+        if k.startswith("feature_extractor."):
+            continue
+        if k.startswith("blocks."):
+            parts = k.split(".")
+            parts[1] = str(int(parts[1]) + 1)
+            official_k = "conv_block" + ".".join(parts[1:])
+            synthetic[official_k] = v.clone()
+        else:
+            synthetic[k] = v.clone()
+
+    valid_ckpt = tmp_path / "valid_cnn14.pth"
+    torch.save({"model": synthetic}, valid_ckpt)
+    report = ref.load_pretrained_backbone(str(valid_ckpt))
+    assert report["missing"] == []
+    assert report["matched"] == len(synthetic)
+
+    # Missing required key should raise RuntimeError
+    incomplete = dict(synthetic)
+    incomplete.pop("bn0.weight")
+    bad_ckpt = tmp_path / "incomplete_cnn14.pth"
+    torch.save({"model": incomplete}, bad_ckpt)
+    with pytest.raises(RuntimeError, match="missing required"):
+        ref.load_pretrained_backbone(str(bad_ckpt))
+
+    # Shape mismatch should also be treated as missing and raise RuntimeError
+    mismatched = dict(synthetic)
+    mismatched["bn0.weight"] = torch.zeros(1)
+    shape_ckpt = tmp_path / "shape_mismatch_cnn14.pth"
+    torch.save({"model": mismatched}, shape_ckpt)
+    with pytest.raises(RuntimeError, match="missing required"):
+        ref.load_pretrained_backbone(str(shape_ckpt))

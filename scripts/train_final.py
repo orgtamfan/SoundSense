@@ -1,12 +1,8 @@
-"""Retrain the selected model architecture on ALL ESC-50 data for deployment
-(PRD 5.4: "the selected deployment model can be retrained using all
-available recordings ... training duration informed by the cross-validation
-experiments. The cross-validation results must remain the reported
-benchmark.").
+"""Train a deployment model on 4 of the 5 ESC-50 folds (1,600 clips) with the
+remaining fold (400 clips) held out purely to drive early stopping.
 
-One fold is still held out purely to drive early stopping (not reported as
-a benchmark number); the resulting checkpoint is meant for production use,
-not for the comparison table.
+The 5-fold cross-validation results remain the reported benchmark; this script
+produces a single deployment checkpoint rather than a comparison metric.
 
 Usage:
     python scripts/train_final.py --config configs/cnn.yaml --model cnn \

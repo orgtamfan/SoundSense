@@ -56,10 +56,16 @@ def compute_metrics(logits: np.ndarray, labels: np.ndarray, num_classes: int) ->
     return metrics
 
 
-def aggregate_cv_metrics(fold_metrics: List[dict]) -> dict:
-    """PRD 5.4: report mean and std across the 5 cross-validation runs."""
+def aggregate_cv_metrics(fold_metrics: List[dict], expected_folds: int | None = None) -> dict:
+    """Report mean, std, fold count, and per-fold values across CV runs."""
+    if not fold_metrics:
+        raise ValueError("fold_metrics must not be empty.")
+    if expected_folds is not None and len(fold_metrics) != expected_folds:
+        raise ValueError(
+            f"Expected {expected_folds} CV folds, got {len(fold_metrics)}."
+        )
     scalar_keys = ["accuracy", "precision_macro", "recall_macro", "f1_macro", "f1_weighted", "top3_accuracy"]
-    agg = {}
+    agg = {"num_folds": len(fold_metrics)}
     for key in scalar_keys:
         values = [m[key] for m in fold_metrics]
         agg[key] = {"mean": float(np.mean(values)), "std": float(np.std(values)), "values": values}

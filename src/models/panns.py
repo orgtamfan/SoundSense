@@ -26,7 +26,7 @@ from src.features.spectrogram import LogMelSpectrogram
 
 class ConvBlock5x5(nn.Module):
     """Two 3x3 conv layers + BN + ReLU, matching CNN14's block shape,
-    followed by combined average+max pooling (as in the original PANNs code).
+    followed by average pooling between blocks (as in official PANNs CNN14).
     """
 
     def __init__(self, in_channels: int, out_channels: int):
@@ -39,41 +39,57 @@ class ConvBlock5x5(nn.Module):
     def forward(self, x: torch.Tensor, pool_size=(2, 2)) -> torch.Tensor:
         x = torch.relu(self.bn1(self.conv1(x)))
         x = torch.relu(self.bn2(self.conv2(x)))
-        avg = torch.nn.functional.avg_pool2d(x, kernel_size=pool_size)
-        mx = torch.nn.functional.max_pool2d(x, kernel_size=pool_size)
-        return avg + mx
+        if pool_size != (1, 1):
+            x = torch.nn.functional.avg_pool2d(x, kernel_size=pool_size)
+        return x
 
 
 class Cnn14Backbone(nn.Module):
-    """Feature extractor: log-Mel spectrogram -> 2048-dim embedding."""
+    """Feature extractor: log-Mel spectrogram -> 2048-dim embedding (CNN14)."""
 
     def __init__(self, sample_rate=32000, n_mels=64, n_fft=1024, hop_length=320):
         super().__init__()
         self.feature_extractor = LogMelSpectrogram(
             sample_rate=sample_rate, n_fft=n_fft, hop_length=hop_length, n_mels=n_mels
         )
-        self.bn0 = nn.BatchNorm2d(1)
+        self.bn0 = nn.BatchNorm2d(n_mels)
 
         channels = [1, 64, 128, 256, 512, 1024, 2048]
         self.blocks = nn.ModuleList(
             [ConvBlock5x5(channels[i], channels[i + 1]) for i in range(6)]
         )
+        self.fc1 = nn.Linear(2048, 2048, bias=True)
         self.embedding_dim = 2048
 
     def forward(self, waveform: torch.Tensor) -> torch.Tensor:
         x = self.feature_extractor(waveform)        # (B, 1, n_mels, T)
-        x = x.transpose(1, 3)                        # BN over mel axis, PANNs-style
-        x = self.bn0(x.transpose(1, 3))
+        x = x.transpose(1, 2)                        # (B, n_mels, 1, T) -> BN over mel axis
+        x = self.bn0(x)
+        x = x.transpose(1, 2).transpose(2, 3)        # (B, 1, T, n_mels)
         for i, block in enumerate(self.blocks):
             pool = (2, 2) if i < 5 else (1, 1)
             x = block(x, pool_size=pool)
             x = torch.nn.functional.dropout(x, p=0.2, training=self.training)
-        # x: (B, 2048, n_mels', T')  -> global pooling over both axes
-        x = torch.mean(x, dim=3)                      # mean over time
+        # x: (B, 2048, T', n_mels') -> global pooling over frequency then time
+        x = torch.mean(x, dim=3)                      # mean over mel bins -> (B, 2048, T')
         x1 = torch.nn.functional.max_pool1d(x, kernel_size=x.shape[-1])
         x2 = torch.nn.functional.avg_pool1d(x, kernel_size=x.shape[-1])
         x = (x1 + x2).flatten(1)                       # (B, 2048)
+        x = torch.nn.functional.dropout(x, p=0.5, training=self.training)
+        x = torch.relu(self.fc1(x))
         return x
+
+    def train(self, mode: bool = True):
+        super().train(mode)
+        # Keep frozen BatchNorm layers in eval mode so running_mean/running_var
+        # are not updated when only the head or upper blocks are training.
+        if mode:
+            for module in self.modules():
+                if isinstance(module, nn.BatchNorm2d):
+                    params = list(module.parameters())
+                    if params and all(not p.requires_grad for p in params):
+                        module.eval()
+        return self
 
     def freeze(self):
         for p in self.parameters():
@@ -84,7 +100,7 @@ class Cnn14Backbone(nn.Module):
             p.requires_grad = True
 
     def unfreeze_from_block(self, block_idx: int):
-        """Unfreeze conv blocks with index >= block_idx (0-5); keep earlier
+        """Unfreeze conv blocks with index >= block_idx (0-5) and fc1; keep earlier
         blocks (and bn0) frozen. block_idx<=0 unfreezes everything."""
         if block_idx <= 0:
             self.unfreeze_all()
@@ -94,6 +110,8 @@ class Cnn14Backbone(nn.Module):
         for i, block in enumerate(self.blocks):
             for p in block.parameters():
                 p.requires_grad = i >= block_idx
+        for p in self.fc1.parameters():
+            p.requires_grad = True
 
 
 class PANNsTransferModel(nn.Module):
@@ -130,24 +148,22 @@ class PANNsTransferModel(nn.Module):
         else:
             self.backbone.unfreeze_from_block(from_block)
 
-    def load_pretrained_backbone(self, checkpoint_path: str, map_location="cpu") -> dict:
+    def load_pretrained_backbone(
+        self, checkpoint_path: str, map_location="cpu", strict_backbone: bool = True
+    ) -> dict:
         """Load official PANNs CNN14 weights into the backbone.
 
         Returns a report dict: {"matched": int, "missing": [...], "unexpected": [...]}.
-        Uses strict=False and shape-checks each tensor, since the official
-        checkpoint's state_dict key names (e.g. "conv_block1.conv1.weight")
-        differ from this adapted module's names and need a prefix remap.
+        Remaps official 1-indexed `conv_block1..6` keys to `blocks.0..5`, checks
+        shapes, and raises RuntimeError if any required backbone parameter
+        (`bn0`, `blocks`, `fc1`) fails to load when `strict_backbone=True`.
         """
-        ckpt = torch.load(checkpoint_path, map_location=map_location)
+        ckpt = torch.load(checkpoint_path, map_location=map_location, weights_only=False)
         state_dict = ckpt.get("model", ckpt)
 
         remapped = {}
         for k, v in state_dict.items():
-            new_k = (
-                k.replace("conv_block", "blocks.")
-                .replace(".conv1.", ".conv1.")
-                .replace(".conv2.", ".conv2.")
-            )
+            new_k = k.replace("conv_block", "blocks.")
             # "blocks.1.conv1.weight" style: official uses 1-indexed block names
             if new_k.startswith("blocks."):
                 try:
@@ -169,8 +185,14 @@ class PANNsTransferModel(nn.Module):
             else:
                 unexpected.append(k)
         for k in own_state:
-            if k not in to_load:
+            if k not in to_load and not k.startswith("feature_extractor."):
                 missing.append(k)
+
+        if strict_backbone and missing:
+            raise RuntimeError(
+                f"Pretrained backbone checkpoint '{checkpoint_path}' is missing required "
+                f"parameters ({len(missing)}): {missing[:10]}"
+            )
 
         self.backbone.load_state_dict(to_load, strict=False)
         return {"matched": len(matched), "missing": missing, "unexpected": unexpected}
