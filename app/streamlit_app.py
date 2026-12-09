@@ -76,17 +76,21 @@ def page_dashboard():
         st.success(f"Backend healthy — model running on {health.get('device')}")
 
     st.subheader("1. Provide audio")
-    tab_upload, tab_mic = st.tabs(["📁 Upload a file", "🎙️ Record from microphone"])
+    input_mode = st.radio(
+        "Input method",
+        ["📁 Upload a file", "🎙️ Record from microphone"],
+        horizontal=True,
+        label_visibility="collapsed",
+    )
 
     audio_bytes, filename = None, None
 
-    with tab_upload:
+    if input_mode == "📁 Upload a file":
         uploaded = st.file_uploader("WAV, MP3 or FLAC — up to 10 MB, 1-30 seconds", type=["wav", "mp3", "flac"])
         if uploaded is not None:
             audio_bytes = uploaded.read()
             filename = uploaded.name
-
-    with tab_mic:
+    else:
         if hasattr(st, "audio_input"):
             st.caption("Click the microphone icon to start recording, and click stop when you're done.")
             recorded = st.audio_input("Record a sound")
