@@ -87,15 +87,23 @@ def page_dashboard():
             filename = uploaded.name
 
     with tab_mic:
-        if HAS_RECORDER:
+        if hasattr(st, "audio_input"):
+            st.caption("Click the microphone icon to start recording, and click stop when you're done.")
+            recorded = st.audio_input("Record a sound")
+            if recorded is not None:
+                audio_bytes = recorded.read()
+                filename = recorded.name or "microphone_recording.wav"
+                st.success("Recording complete — ready to preview and classify below.")
+        elif HAS_RECORDER:
             st.caption("Recording starts only when you click the icon below (not continuous).")
             recorded = audio_recorder(pause_threshold=3.0, sample_rate=44100)
             if recorded:
                 audio_bytes = recorded
                 filename = "microphone_recording.wav"
+                st.success("Recording complete — ready to preview and classify below.")
         else:
             st.info(
-                "Microphone recording requires the `audio_recorder_streamlit` package "
+                "Microphone recording requires Streamlit >= 1.40 or the `audio_recorder_streamlit` package "
                 "(included in requirements.txt). Install it and restart the app."
             )
 

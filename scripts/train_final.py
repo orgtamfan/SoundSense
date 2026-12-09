@@ -72,6 +72,10 @@ def main():
 
     model = build_model(args.model, cfg, num_classes=len(label_to_idx))
     if args.model == "panns":
+        report = model.load_pretrained_backbone(cfg["model"]["pretrained_checkpoint"])
+        print(f"Pretrained tensors matched: {report['matched']}")
+        if report["matched"] == 0:
+            raise RuntimeError("No pretrained PANNs weights were loaded.")
         model.unfreeze_backbone()  # final model fine-tunes fully, informed by stage comparison
 
     lr = cfg["training"]["learning_rate"] if args.model == "cnn" else cfg["training"]["stage2"]["learning_rate"]

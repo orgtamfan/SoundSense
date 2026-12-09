@@ -9,11 +9,11 @@ frontend.
 
 - [Quick start](#quick-start)
 - [Project structure](#project-structure)
-- [Milestone 0: environment setup](#milestone-0-environment-setup)
-- [Milestone 1: dataset](#milestone-1-dataset)
-- [Milestone 2 & 3: training both models](#milestone-2--3-training-both-models)
+- [Environment setup](#environment-setup)
+- [Dataset](#dataset)
+- [Training](#training)
 - [Selecting the deployment model](#selecting-the-deployment-model)
-- [Milestone 4: running the app](#milestone-4-running-the-app)
+- [Running the app](#running-the-app)
 - [Docker deployment](#docker-deployment)
 - [Testing](#testing)
 - [API reference](#api-reference)
@@ -45,11 +45,16 @@ streamlit run app/streamlit_app.py
 
 ## Project structure
 
-See `configs/`, `src/`, `api/`, `app/`, `tests/` — layout matches the PRD's
-repository structure (section 12). Raw data and model checkpoints are
-intentionally git-ignored (see `data/README.md`, `models/README.md`).
+- `configs/` — YAML training & model configs (`cnn.yaml`, `panns.yaml`)
+- `src/` — Data loading, preprocessing, models, training, evaluation, and inference
+- `api/` — FastAPI inference service
+- `app/` — Streamlit web UI (file upload + microphone recording)
+- `scripts/` — Dataset download, full-data retraining, and model selection utilities
+- `tests/` — Unit and API integration tests
 
-## Milestone 0: environment setup
+Raw data and model checkpoints are git-ignored (see `data/README.md`, `models/README.md`).
+
+## Environment setup
 
 Requirements: Python 3.11, an NVIDIA GPU + driver for training (CPU works
 but is much slower), and the usual audio system libraries.
@@ -68,7 +73,7 @@ Acceptance check: `torch.cuda.is_available()` should return `True` on a
 CUDA machine before you start training — training will silently fall back
 to CPU otherwise (slow for PANNs in particular).
 
-## Milestone 1: dataset
+## Dataset
 
 ```bash
 python scripts/download_esc50.py
@@ -95,12 +100,7 @@ print('ESC-50 OK')
 "
 ```
 
-Explore the data interactively in `notebooks/01_data_exploration.ipynb`
-and `notebooks/02_audio_preprocessing.ipynb` (create these from the
-preprocessing/dataset modules — they're intentionally left as empty
-starting points in `notebooks/` for you to fill in with your own EDA).
-
-## Milestone 2 & 3: training both models
+## Training
 
 Both models share the same 5-fold cross-validation protocol
 (`src/data/dataset.py:iter_cv_folds`): each of the 5 folds is held out for
@@ -143,8 +143,8 @@ checkpoint artifacts under `mlruns/`. Run
 to browse them.
 
 Once cross-validation is finalized, retrain the winning architecture on
-all available data for the actual deployed checkpoint (the CV numbers
-above remain the reported benchmark, per PRD 5.4):
+all available data for the deployed checkpoint (the CV numbers above
+remain the reported benchmark):
 
 ```bash
 python scripts/train_final.py --config configs/cnn.yaml --model cnn \
@@ -165,7 +165,7 @@ This compares mean macro-F1 across the two models' CV runs, copies the
 winner's full-data checkpoint to `models/deployment/model.pt`, and tells
 you which `SOUNDSENSE_MODEL_TYPE` to set.
 
-## Milestone 4: running the app
+## Running the app
 
 ```bash
 export SOUNDSENSE_MODEL_TYPE=cnn            # or panns, matching the deployed checkpoint
@@ -176,8 +176,8 @@ uvicorn api.main:app --reload --port 8000
 streamlit run app/streamlit_app.py
 ```
 
-Open http://localhost:8501. The frontend only talks to the API over HTTP —
-no inference logic is duplicated client-side (PRD 7.1).
+Open http://localhost:8501. The frontend talks to the FastAPI backend over
+HTTP, keeping all inference logic server-side.
 
 ## Docker deployment
 
