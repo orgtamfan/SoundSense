@@ -191,6 +191,16 @@ def main():
                     )
                 print(f"Initializing Stage 2 fold {test_fold} from: {init_ckpt_path}")
                 ckpt = torch.load(init_ckpt_path, map_location="cpu", weights_only=False)
+                ckpt_meta = ckpt.get("metadata", {})
+                if "test_fold" in ckpt_meta and ckpt_meta["test_fold"] != test_fold:
+                    raise ValueError(
+                        f"Checkpoint '{init_ckpt_path}' was trained for test_fold={ckpt_meta['test_fold']}, "
+                        f"cannot initialize Stage 2 for test_fold={test_fold}."
+                    )
+                if "stage" in ckpt_meta and ckpt_meta["stage"] != 1:
+                    raise ValueError(
+                        f"Checkpoint '{init_ckpt_path}' has stage={ckpt_meta['stage']}; expected stage=1."
+                    )
                 report = model.load_pretrained_backbone(
                     cfg["model"]["pretrained_checkpoint"]
                 )

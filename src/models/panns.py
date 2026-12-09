@@ -50,7 +50,7 @@ class Cnn14Backbone(nn.Module):
     def __init__(self, sample_rate=32000, n_mels=64, n_fft=1024, hop_length=320):
         super().__init__()
         self.feature_extractor = LogMelSpectrogram(
-            sample_rate=sample_rate, n_fft=n_fft, hop_length=hop_length, n_mels=n_mels
+            sample_rate=sample_rate, n_fft=n_fft, hop_length=hop_length, n_mels=n_mels, top_db=None
         )
         self.bn0 = nn.BatchNorm2d(n_mels)
 

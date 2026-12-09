@@ -186,15 +186,26 @@ def page_evaluation():
 
     st.subheader("Model comparison")
     comp_rows = []
+    partial_models = []
     for name, res in results.items():
         agg = res["aggregate"]
+        num_folds = agg.get("num_folds", len(res.get("per_fold", [])))
+        if num_folds < 5:
+            partial_models.append(f"{name} ({num_folds}/5 folds)")
         comp_rows.append({
             "Model": name,
+            "Folds": f"{num_folds}/5" if num_folds == 5 else f"{num_folds}/5 (partial)",
             "Accuracy": f"{agg['accuracy']['mean']:.3f} ± {agg['accuracy']['std']:.3f}",
             "Macro F1": f"{agg['f1_macro']['mean']:.3f} ± {agg['f1_macro']['std']:.3f}",
             "Weighted F1": f"{agg['f1_weighted']['mean']:.3f} ± {agg['f1_weighted']['std']:.3f}",
             "Top-3 Acc": f"{agg['top3_accuracy']['mean']:.3f} ± {agg['top3_accuracy']['std']:.3f}",
         })
+    if partial_models:
+        st.warning(
+            "Partial cross-validation results detected for: "
+            + ", ".join(partial_models)
+            + ". Run all 5 folds before treating these numbers as a complete benchmark."
+        )
     st.table(comp_rows)
 
     for name, res in results.items():
@@ -203,8 +214,10 @@ def page_evaluation():
             st.markdown("**Per-fold accuracy**")
             st.bar_chart(agg["accuracy"]["values"])
 
-            st.markdown("**Per-class F1 (test fold 1)**")
-            per_class = res["per_fold"][0]["per_class_report"]
+            first_fold = res["per_fold"][0]
+            first_fold_id = first_fold.get("test_fold", 1)
+            st.markdown(f"**Per-class F1 (test fold {first_fold_id})**")
+            per_class = first_fold["per_class_report"]
             cat_map = res.get("idx_to_category", {})
             rows = [
                 {"class": cat_map.get(k, k), "f1": v["f1-score"], "support": v["support"]}
@@ -214,8 +227,8 @@ def page_evaluation():
             rows.sort(key=lambda r: r["f1"])
             st.bar_chart({r["class"]: r["f1"] for r in rows[:15]})
 
-            st.markdown("**Confusion matrix (test fold 1)**")
-            cm = np.array(res["per_fold"][0]["confusion_matrix"])
+            st.markdown(f"**Confusion matrix (test fold {first_fold_id})**")
+            cm = np.array(first_fold["confusion_matrix"])
             st.dataframe(cm)
 
 

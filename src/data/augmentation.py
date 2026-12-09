@@ -19,7 +19,14 @@ def random_time_shift(waveform: np.ndarray, max_frac: float = 0.2) -> np.ndarray
     if max_shift <= 0:
         return waveform
     shift = random.randint(-max_shift, max_shift)
-    return np.roll(waveform, shift)
+    if shift == 0:
+        return waveform
+    out = np.zeros_like(waveform)
+    if shift > 0:
+        out[shift:] = waveform[:-shift]
+    else:
+        out[:shift] = waveform[-shift:]
+    return out
 
 
 def random_gain(waveform: np.ndarray, db_range=(-6, 6)) -> np.ndarray:

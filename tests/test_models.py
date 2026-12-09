@@ -111,3 +111,8 @@ def test_panns_load_pretrained_strict_checks(tmp_path):
     torch.save({"model": mismatched}, shape_ckpt)
     with pytest.raises(RuntimeError, match="missing required"):
         ref.load_pretrained_backbone(str(shape_ckpt))
+
+
+def test_panns_uses_unclamped_log_mel_top_db_none():
+    model = PANNsTransferModel(num_classes=50)
+    assert model.backbone.feature_extractor.to_db.top_db is None

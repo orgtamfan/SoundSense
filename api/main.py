@@ -17,6 +17,7 @@ from fastapi import FastAPI, File, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
+from starlette.concurrency import run_in_threadpool
 
 from src.data.preprocessing import MAX_FILE_SIZE_BYTES, AudioValidationError
 from src.inference.predictor import SoundPredictor
@@ -124,7 +125,7 @@ async def predict(file: UploadFile = File(...)):
         raise HTTPException(status_code=400, detail=f"Could not read upload: {exc}")
 
     try:
-        result = predictor.predict(file.filename or "upload", file_bytes)
+        result = await run_in_threadpool(predictor.predict, file.filename or "upload", file_bytes)
     except AudioValidationError as exc:
         raise HTTPException(status_code=422, detail=str(exc))
     except Exception as exc:

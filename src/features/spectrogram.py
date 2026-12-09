@@ -21,6 +21,7 @@ class LogMelSpectrogram(nn.Module):
         n_mels: int = 64,
         f_min: float = 50.0,
         f_max: float = 14000.0,
+        top_db: float | None = 80.0,
     ):
         super().__init__()
         self.mel = torchaudio.transforms.MelSpectrogram(
@@ -32,7 +33,7 @@ class LogMelSpectrogram(nn.Module):
             f_max=f_max,
             power=2.0,
         )
-        self.to_db = torchaudio.transforms.AmplitudeToDB(stype="power", top_db=80)
+        self.to_db = torchaudio.transforms.AmplitudeToDB(stype="power", top_db=top_db)
 
     def forward(self, waveform: torch.Tensor) -> torch.Tensor:
         if waveform.dim() == 1:
